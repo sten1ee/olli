@@ -8,11 +8,12 @@ import java.util.regex.Pattern;
 //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 class SexpLexer {
     private static final String  strPattern =
-      /* number */     "(-?[0-9]+[.]?[0-9]*([eE][+-]?[0-9]+)?)(?=[ \t\n;()])"
+      /* number */     "(-?[0-9]+[.]?[0-9]*([eE][+-]?[0-9]+)?)(?=[ \t\n;()]|$)"
       /* string */  +  "|(\"([^\n\"\\\\]|\\\\[^\n])*[\n\"])"
       /* symbol */  +  "|(?<![0-9])[a-zA-Z_#!?+*/%<>=-][a-zA-Z0-9_#!?+*/%<>=-]*"
       /* punct. */  +  "|[().'\n]"           // treat \n as separate token, as Lexer needs them for line counting
       /* w.space*/  +  "|([ \t]+|;[^\n]*)+"  // (white-space or comment)+
+      /* unknown*/  +  "|(?<unknown>[^ \t\n;()]+)"
                     ;
 
     private static final Pattern pattern = Pattern.compile(strPattern, Pattern.CASE_INSENSITIVE);
@@ -87,14 +88,17 @@ class SexpLexer {
                         break;
 
                     case 'x':
-                        assert i + 2 <= rawVal.length() : rawVal;
-                        c = (char) Integer.parseInt(rawVal.substring(i, i += 2), 16);
+                    case 'u': {
+                        int count = (c == 'x' ? 2 : 4);
+                        int code = parseHexDigits(rawVal, i, count);
+                        if (code < 0) {
+                            error("Malformed \\" + c + " escape sequence in Str: " + rawVal.substring(i - 2));
+                            break;
+                        }
+                        i += count;
+                        c = (char) code;
                         break;
-
-                    case 'u':
-                        assert i + 4 <= rawVal.length() : rawVal;
-                        c = (char) Integer.parseInt(rawVal.substring(i, i += 4), 16);
-                        break;
+                    }
 
                     default:
                         error("Unexpected escape sequence in Str: " + rawVal.substring(i - 2));
@@ -103,6 +107,19 @@ class SexpLexer {
             sb.append(c);
         }
         return sb.toString();
+    }
+
+    private static int parseHexDigits(String rawVal, int start, int count) {
+        if (start + count > rawVal.length())
+            return -1;
+        int val = 0;
+        for (int j = 0; j < count; j++) {
+            int d = Character.digit(rawVal.charAt(start + j), 16);
+            if (d < 0)
+                return -1;
+            val = (val << 4) | d;
+        }
+        return val;
     }
 
     Symbol  getSymbol() {
@@ -147,7 +164,7 @@ class SexpLexer {
     }
 
     void  error(String msg) {
-        error(tokenBeg, msg);
+        error(line, msg);
     }
 
     SexpLexer(CharSequence source, Map<String, ? extends Symbol> predefSymbols, PrintStream err) {
@@ -174,12 +191,13 @@ class SexpLexer {
     int  scanNextToken() {
         for (;;) {
             if (matcher.find()) {
-                if (tokenEnd < matcher.start()) {
-                    // report unrecognized token:
-                    error("unrecognized token: " + source.subSequence(tokenEnd, matcher.start()));
-                }
                 tokenBeg = matcher.start();
                 tokenEnd = matcher.end();
+                String unknown = matcher.group("unknown");
+                if (unknown != null) {
+                    error("unrecognized token: " + unknown);
+                    continue;
+                }
                 int c = matcher.group().charAt(0);
                 switch (c) {
                     case '(':

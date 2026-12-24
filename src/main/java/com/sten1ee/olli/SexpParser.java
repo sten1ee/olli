@@ -31,7 +31,10 @@ public class SexpParser extends SexpLexer {
                 return parseList();
 
             case QUO:
-                scanNextToken();
+                if (scanNextToken() == EOF) {
+                    error("unexpected EOF after quote");
+                    return SYNTAX_ERR;
+                }
                 return new Pair(PredefSymbol.QUOTE, new Pair(parseObj(), NIL));
 
             case EOF:
